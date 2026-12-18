@@ -133,7 +133,7 @@ Checked through the proxy on 2026-12-11 (`deepseek-v4-1-flash-free`): plain answ
 
 The two other free models the agent route lists, `deepseek-v4-1-flash` and `z-ai-glm-5-3-flash`, were answered under their own id on both routes; they were added together with seven free models that are new in `GET /api/app/models`, each answered under its own id on the classic route.
 
-The proxy therefore picks the route per model (`routeFor()` in `src/lib/models.mjs`): `deepseek-v4-1-flash-free`, `deepseek-v4-1-flash` and `z-ai-glm-5-3-flash` take the agent route, every other model the classic route. `VENICE_WEB_CHAT_ROUTE=agent|classic` forces one route for all. The log warns whenever the model in the stream differs from the one asked for, on either route.
+The proxy therefore picks the route per model (`routeFor()` in `src/lib/models.mjs`): `deepseek-v4-1-flash-free` and `deepseek-v4-1-flash` take the agent route, every other model the classic route. Exception: `z-ai-glm-5-3-flash` was moved to the classic route on 2026-12-18 so that `temperature` is honoured and Venice's default system prompt is off (`includeVeniceSystemPrompt: false`) - both only the classic route offers (§1); its classic window was measured first. `VENICE_WEB_CHAT_ROUTE=agent|classic` forces one route for all. The log warns whenever the model in the stream differs from the one asked for, on either route.
 
 **How much each model reads on its route** (2026-12-12, Pro account, same 960k-character marker prompt, one request per model). The classic route keeps the end of the prompt and drops the rest without an error; `window` in the catalogue is the measured value in the proxy's tokens (characters / 4), rounded down, and it is what `sync` gives OpenCode as the context limit.
 
@@ -142,6 +142,7 @@ The proxy therefore picks the route per model (`routeFor()` in `src/lib/models.m
 | `deepseek-v4-1-flash-free` (agent route) | whole at 960k characters; at 1.28M, 1.6M and 2.4M Venice compacted the conversation into a summary | 240000 |
 | `deepseek-v4-1-flash` (agent route) | whole at 2.4M characters (296 of 300 markers listed, first and last among them) | 600000 |
 | `z-ai-glm-5-3-flash` (agent route) | whole at 1.6M characters; at 2.4M it listed only the first 147 of 300 markers | 400000 |
+| `z-ai-glm-5-3-flash` (classic route, 2026-12-18) | whole at 1.12M characters four of five runs (one run dropped ~20 of 140 markers), 960k and 640k fully visible every run | 280000 |
 | `zai-org-glm-5.2` | all 960k characters (longer prompts not tried) | 240000 |
 | `qwen-3-8-27b` | 536k characters | 130000 |
 | `qwen3-6-27b`, `qwen3-5-35b-a3b`, `zai-org-glm-4.7-app`, `olafangensan-glm-4.7-flash-heretic`, `qwen3-coder-480b-a35b-instruct-turbo`, `qwen3-vl-235b-a22b`, `nvidia-nemotron-3-ultra-550b-a55b`, `nvidia-nemotron-3-5-lightning-30b-a3b`, `venice-uncensored-role-play`, `venice-uncensored-1-2`, `google-gemma-4-31b-it`, `google-gemma-4-26b-a4b-it`, `aion-labs-aion-3-0`, `aion-labs-aion-3-0-mini`, `deepseek-ai-DeepSeek-V3.2`, `e2ee-qwen3-8-27b`, `e2ee-gemma-4-26b-a4b-uncensored-p` | 136k characters | 32000 |
