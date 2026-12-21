@@ -9,6 +9,6 @@ export function mdSafe(text) {
     .replaceAll('`', '\u200b`') // zero-width space before every backtick: no fence can ever close
     .replaceAll('\r\n', '\n')
     .split('\n')
-    .map((line) => (line.length === 0 ? '' : line.replace(/^(#+\s|[-*]\s|>)/, '\\$&')))
+    .map((line) => (line.length === 0 ? '' : line.replace(/^(#+\s|[-*+]\s|>\s?|\d+[.)]\s|={2,}|-{2,})/, '\\$&')))
     .join('\n')
 }

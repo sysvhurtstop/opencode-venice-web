@@ -39,18 +39,19 @@ export function reflectedXss(body, payload) {
       ? { vulnerable: false, reason: 'payload-encoded' }
       : { vulnerable: false, reason: 'payload-absent' }
   }
-  // Raw reflection alone proves nothing: a payload echoed inside a text node
-  // or an attribute value that is quoted/escaped is inert. Context that
-  // executes without breaking out: an unquoted attribute value, or a body
-  // where the payload is NOT preceded by a quote character for this
-  // occurrence. We check the immediate left neighbour of each raw occurrence.
+  // Raw reflection alone proves nothing: a payload echoed inside a quoted
+  // attribute value or JS string is inert — escaping there holds without a
+  // breakout. Context that executes without a breakout: a text node or an
+  // UNQUOTED attribute value (payload directly after `=`). We check the
+  // immediate left neighbour of each raw occurrence.
   let index = body.indexOf(payload)
   while (index >= 0) {
     const before = body.slice(Math.max(0, index - 1), index)
     // A quote immediately before the payload means the payload sits inside a
     // quoted attribute or string; escaping HTML there needs a breakout the
-    // mere echo does not prove.
-    if (before !== '"' && before !== "'" && before !== '=') {
+    // mere echo does not prove. Directly after `=` means an unquoted attribute
+    // value, which executes — that is a finding, not an inert echo.
+    if (before !== '"' && before !== "'") {
       return { vulnerable: true, evidence: `reflected raw payload outside a quoted context: ...${body.slice(Math.max(0, index - 20), index + payload.length + 20)}...` }
     }
     index = body.indexOf(payload, index + 1)

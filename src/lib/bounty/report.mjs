@@ -91,7 +91,7 @@ export function summarizeRun({ program, findings, rejected }) {
     '',
   ]
   for (const finding of findings) {
-    lines.push(`- ${finding.id}: ${titleFor(finding)} (oracle: ${finding.oracle.evidence ?? 'ok'})`)
+    lines.push(`- ${finding.id}: ${mdSafe(titleFor(finding))} (oracle: ${mdSafe(finding.oracle.evidence ?? 'ok')})`)
   }
   return lines.join(LF)
 }

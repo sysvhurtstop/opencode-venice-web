@@ -17,11 +17,10 @@ const home = os.homedir()
  */
 export const configDir = path.resolve(
   process.env.ARTEX2_CONFIG_DIR ??
-    process.env.VENICE_WEB_CONFIG_DIR ??
     path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'opencode', 'artex2'),
 )
 
-export const sessionFile = process.env.VENICE_WEB_SESSION ?? path.join(configDir, 'session.json')
+export const sessionFile = process.env.ARTEX2_SESSION ?? process.env.VENICE_WEB_SESSION ?? path.join(configDir, 'session.json')
 
 export const host = process.env.VENICE_WEB_HOST ?? process.env.ARTEX2_HOST ?? '127.0.0.1'
 /**
@@ -55,7 +54,7 @@ export const tokenRefreshSkewMs = 15_000
 export const attestationTtlMs = 5 * 60 * 1000
 
 /** OpenCode provider id written by `sync.mjs`. */
-export const providerID = process.env.VENICE_WEB_PROVIDER_ID ?? process.env.ARTEX2_PROVIDER_ID ?? 'artex2'
+export const providerID = process.env.ARTEX2_PROVIDER_ID ?? process.env.VENICE_WEB_PROVIDER_ID ?? 'artex2'
 
 export const debug = !!process.env.VENICE_WEB_DEBUG
 export const dumpFile = process.env.VENICE_WEB_DUMP
