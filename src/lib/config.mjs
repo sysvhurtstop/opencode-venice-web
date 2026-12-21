@@ -9,10 +9,16 @@ import os from 'node:os'
 
 const home = os.homedir()
 
-/** Where the session file, logs and cookie accounts live. */
+/**
+ * Where the session file, logs and cookie accounts live. artex2 defaults to
+ * its own directory so it can run signed in next to an original venice-web
+ * install without the two proxies rotating each other's Clerk cookie out of
+ * session.json. The original VENICE_WEB_CONFIG_DIR name is kept as an alias.
+ */
 export const configDir = path.resolve(
-  process.env.VENICE_WEB_CONFIG_DIR ??
-    path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'opencode', 'venice-web'),
+  process.env.ARTEX2_CONFIG_DIR ??
+    process.env.VENICE_WEB_CONFIG_DIR ??
+    path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'opencode', 'artex2'),
 )
 
 export const sessionFile = process.env.VENICE_WEB_SESSION ?? path.join(configDir, 'session.json')

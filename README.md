@@ -55,15 +55,15 @@ Prefer doing it by hand? Three commands:
 
 ```sh
 npm install -g .        # or run everything from the checkout with `node src/...`
-venice-web-login        # reads the cookie from your browser
-venice-web-sync --default   # writes the OpenCode provider
+artex2-login        # reads the cookie from your browser
+artex2-sync --default   # writes the OpenCode provider
 artex2               # starts the proxy on 127.0.0.1:3466
 ```
 
 Check everything is wired up:
 
 ```sh
-node src/doctor.mjs      # or venice-web-doctor
+node src/doctor.mjs      # or artex2-doctor
 curl -s 127.0.0.1:3466/health
 ```
 
@@ -171,9 +171,9 @@ Only models the web catalogue marks as free (`usesCredits: false`) are exposed -
 
 `deepseek-v4-1-flash-free`, `deepseek-v4-1-flash` and `z-ai-glm-5-3-flash` run on Venice's agent route and read the longest prompts (240k, 600k and 400k tokens measured). Every other model runs on the classic chat route, the only one that really serves it, and most of them read only the last ~32k tokens of a conversation there (`zai-org-glm-5.2`: 240k or more, `qwen-3-8-27b`: 130k). The sync gives OpenCode those measured limits; `docs/PROTOCOL.md` §2d has the table.
 
-Twelve of them take images (the three agent-route models, the Qwen 3.x chat and VL models, both Gemma models, `venice-uncensored-1-2`, `e2ee-qwen3-8-27b` and `e2ee-qwen3-vl-30b-a3b-p`): each one read a test picture correctly under its own name, so the sync marks them with image input and OpenCode lets you attach pictures. For the others Venice would answer an image with a different model, so they are marked text-only. Rerun `venice-web-sync` after updating if OpenCode says a model does not support images.
+Twelve of them take images (the three agent-route models, the Qwen 3.x chat and VL models, both Gemma models, `venice-uncensored-1-2`, `e2ee-qwen3-8-27b` and `e2ee-qwen3-vl-30b-a3b-p`): each one read a test picture correctly under its own name, so the sync marks them with image input and OpenCode lets you attach pictures. For the others Venice would answer an image with a different model, so they are marked text-only. Rerun `artex2-sync` after updating if OpenCode says a model does not support images.
 
-The catalogue lives in [`src/lib/models.mjs`](src/lib/models.mjs); edit it and rerun `venice-web-sync` if Venice adds models. If the web catalogue ships a model you want, run `GET /v1/models` (or `venice-web-doctor`) after adding it to verify it is reachable.
+The catalogue lives in [`src/lib/models.mjs`](src/lib/models.mjs); edit it and rerun `artex2-sync` if Venice adds models. If the web catalogue ships a model you want, run `GET /v1/models` (or `artex2-doctor`) after adding it to verify it is reachable.
 
 ---
 

@@ -15,10 +15,12 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseScope, buildQueue } from './lib/bounty/scope.mjs'
+import { parseScope, buildQueue, inScope } from './lib/bounty/scope.mjs'
 import { validate } from './lib/bounty/oracle.mjs'
 import { formatReport, summarizeRun } from './lib/bounty/report.mjs'
+import { mdSafe } from './lib/bounty/mdsafe.mjs'
 import { agentPrompt } from './lib/bounty/prompts.mjs'
+import { providerID } from './lib/config.mjs'
 
 function parseArgs(argv) {
   const args = { out: 'findings', dryRun: false, positional: [] }
@@ -69,7 +71,7 @@ async function main() {
     // One opencode agent per target, pointed at the local artex2 proxy.
     const child = spawn('opencode', [
       'run',
-      '--model', 'artex2/z-ai-glm-5-3-flash',
+      '--model', `${providerID}/z-ai-glm-5-3-flash`,
       agentPrompt(target, scope.policy),
     ], { stdio: ['ignore', 'pipe', 'pipe'] })
     let transcript = ''
@@ -91,12 +93,19 @@ async function main() {
         continue
       }
       if (candidate?.vulnClass === undefined) continue
+      // Scope re-check: an agent-claimed target outside the parsed scope
+      // never becomes a report — the parsed scope is the only authority.
+      const candidateTarget = candidate.target ?? target.url
+      if (!inScope(scope, candidateTarget)) {
+        rejected++
+        continue
+      }
       const verdict = validate(candidate.vulnClass, candidate.evidence ?? {})
       if (verdict.vulnerable) {
         findings.push(formatReport({
           id: `F-${String(findings.length + 1).padStart(3, '0')}`,
           vulnClass: candidate.vulnClass,
-          target: candidate.target ?? target.url,
+          target: candidateTarget,
           request: candidate.request,
           oracle: verdict,
           notes: candidate.notes,

@@ -23,8 +23,9 @@ export function normalizeEntry(entry) {
     return null
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  const path = parsed.pathname.replace(/\/$/, '')
   return {
-    url: `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, '')}`,
+    url: `${parsed.protocol}//${parsed.host}${path}${parsed.search}`,
     type: (typeof entry === 'object' && entry?.type) || 'web',
     payout: (typeof entry === 'object' && Number(entry.payout)) || 0,
   }
@@ -139,7 +140,7 @@ export function roiScore(target) {
  * Build the target queue: in-scope only, deduped, sorted by ROI descending.
  */
 export function buildQueue(scope) {
-  return dedupeTargets(scope.inScope)
+  return dedupeTargets(scope.inScope.filter((target) => inScope(scope, target.url)))
     .map((target) => ({ ...target, roi: roiScore(target) }))
     .sort((a, b) => b.roi - a.roi)
 }

@@ -17,10 +17,10 @@
     "node": ">=22"
   },
   "bin": {
-    "venice-web": "./src/proxy.mjs",
-    "venice-web-login": "./src/login.mjs",
-    "venice-web-sync": "./src/sync.mjs",
-    "venice-web-doctor": "./src/doctor.mjs"
+    "artex2": "./src/proxy.mjs",
+    "artex2-login": "./src/login.mjs",
+    "artex2-sync": "./src/sync.mjs",
+    "artex2-doctor": "./src/doctor.mjs"
   },
   "files": [
     "src",

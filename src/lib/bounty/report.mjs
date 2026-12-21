@@ -8,6 +8,7 @@
  */
 
 const LF = String.fromCharCode(10)
+import { mdSafe } from './mdsafe.mjs'
 
 /**
  * Format one validated finding into a markdown report object.
@@ -53,24 +54,24 @@ function render(finding) {
     `# ${titleFor(finding)}`,
     '',
     `**Finding ID:** ${finding.id}`,
-    `**Target:** ${finding.target}`,
-    `**Vulnerability class:** ${finding.vulnClass}`,
-    `**Severity (self-assessed):** ${finding.severity ?? 'unassessed'}`,
+    `**Target:** ${mdSafe(finding.target)}`,
+    `**Vulnerability class:** ${mdSafe(finding.vulnClass)}`,
+    `**Severity (self-assessed):** ${mdSafe(finding.severity ?? 'unassessed')}`,
     `**Submission mode:** human review only — this harness does not auto-submit`,
     '',
     '## Request',
     '',
     '```',
-    finding.request ?? '(not recorded)',
+    mdSafe(finding.request ?? '(not recorded)'),
     '```',
     '',
     '## Oracle evidence',
     '',
     '```',
-    finding.oracle.evidence ?? JSON.stringify(finding.oracle),
+    mdSafe(finding.oracle.evidence ?? JSON.stringify(finding.oracle)),
     '```',
   ]
-  if (finding.notes) lines.push('', '## Notes', '', finding.notes)
+  if (finding.notes) lines.push('', '## Notes', '', mdSafe(finding.notes))
   return lines.join(LF)
 }
 
@@ -80,7 +81,7 @@ function render(finding) {
  */
 export function summarizeRun({ program, findings, rejected }) {
   const lines = [
-    `# Bounty run summary — ${program}`,
+    `# Bounty run summary — ${mdSafe(program)}`,
     '',
     `Validated findings: ${findings.length}`,
     `Rejected candidates (oracle said no): ${rejected}`,
