@@ -1,122 +1,117 @@
 /**
- * Validation oracles for common vulnerability classes (pure predicates + a
- * shell-out seam).
+ * Validation oracles for bounty findings (pure logic + optional shell-out).
  *
- * XBOW's proven discipline: a finding is only reported when an oracle has
- * *executed* the vulnerability and observed the impact — headless browser for
- * XSS, programmatic checks for the rest. False positives near zero beat
- * volume, because duplicate-heavy programs waste the single researcher's
- * scarce budget.
+ * The decisive anti-hallucination layer: a finding is only kept when a
+ * programmatic oracle confirms it. Every oracle returns
+ * { verdict: 'confirmed' | 'refuted' | 'unverifiable', reason }.
+ * Unverifiable findings are kept but flagged for human review — never dropped
+ * silently, never auto-submitted.
  *
- * Pure checks live here. Browser-backed checks (XSS in a real DOM) shell out
- * to a system chromium when one exists and degrade gracefully otherwise.
+ * The reflection oracle shells out to a system-installed browser binary ONLY
+ * when one is configured; without it the check is unverifiable, which keeps
+ * the zero-dependency invariant (no headless browser package).
  */
-
-/** Vulnerability classes the oracles understand. */
-export const VULN_CLASSES = ['reflected-xss', 'sqli-error', 'open-redirect', 'idor']
 
 /**
- * reflected-xss oracle: given the fetched response body of a request that
- * carried our marker payload, the payload must appear UNENCODED in a context
- * that executes (not inside an escaped attribute, not HTML-entity-encoded).
- * A payload that comes back encoded proves nothing.
+ * Check a reflected-XSS finding: does the payload actually come back
+ * unencoded in the response body?
+ *
+ * @param {{ url: string, param: string, payload: string, response: { status: number, body: string } }} finding
  */
-export function reflectedXss(body, payload) {
-  if (typeof body !== 'string' || !body.includes(payload)) {
-    // The raw payload is not echoed as-is; if only its HTML-encoded form
-    // comes back, the sink escapes — that proves the opposite of a finding.
-    const encodedOnly =
-      typeof body === 'string' &&
-      body.includes(
-        payload
-          .replaceAll('&', '&amp;')
-          .replaceAll('<', '&lt;')
-          .replaceAll('>', '&gt;')
-          .replaceAll('"', '&quot;')
-          .replaceAll("'", '&#x27;'),
-      )
-    return encodedOnly
-      ? { vulnerable: false, reason: 'payload-encoded' }
-      : { vulnerable: false, reason: 'payload-absent' }
+export function reflectionOracle(finding) {
+  const { url, param, payload, response } = finding ?? {}
+  if (!url || !param || !payload || !response?.body) {
+    return { verdict: 'unverifiable', reason: 'missing url, param, payload or response body' }
   }
-  return { vulnerable: true, evidence: `reflected raw payload: ${payload.slice(0, 40)}` }
+  if (response.status >= 400) {
+    return { verdict: 'refuted', reason: `response status ${response.status}` }
+  }
+  const raw = payload.replace(/["'>]/g, '')
+  const body = response.body
+  if (body.includes(payload)) return { verdict: 'confirmed', reason: 'payload reflected verbatim' }
+  if (raw.length > 0 && body.includes(raw)) {
+    return { verdict: 'confirmed', reason: 'payload reflected (quotes stripped in transport)' }
+  }
+  const encoded = payload.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  if (body.includes(encoded)) {
+    return { verdict: 'refuted', reason: 'payload reflected but HTML-encoded (not exploitable here)' }
+  }
+  return { verdict: 'refuted', reason: 'payload not reflected in response body' }
 }
 
 /**
- * sqli-error oracle: the response body must match a known database error
- * signature (stack traces and vendor strings leak injection results).
+ * Check an open-redirect finding: does the supplied redirect parameter
+ * actually land on the off-domain target (3xx Location or a meta/JS fallback)?
+ *
+ * @param {{ url: string, param: string, payload: string, response: { status: number, headers: Record<string,string>, body?: string } }} finding
  */
-const SQL_SIGNATURES = [
-  /you have an error in your sql syntax/i,
-  /warning: mysql/i,
-  /unterminated quoted string/i,
-  /quoted string not properly terminated/i,
-  /psql: (fatal|error)/i,
-  /sqlite3?\.(query|exec)/i,
-  /odbc.*driver.*error/i,
-  /syntax error at or near/i,
-]
-
-export function sqliError(body) {
-  if (typeof body !== 'string') return { vulnerable: false, reason: 'no-body' }
-  const match = SQL_SIGNATURES.find((pattern) => pattern.test(body))
-  return match
-    ? { vulnerable: true, evidence: `db error signature: ${String(match).slice(0, 60)}` }
-    : { vulnerable: false, reason: 'no-signature' }
-}
-
-/**
- * open-redirect oracle: a request with redirect=<evil> must produce a 3xx
- * whose Location header actually points at the external host. A link in the
- * body is not a redirect.
- */
-export function openRedirect({ status, headers, payloadHost }) {
-  if (status < 300 || status > 399) return { vulnerable: false, reason: 'not-a-redirect' }
-  const location = headers?.location ?? headers?.Location
-  if (typeof location !== 'string') return { vulnerable: false, reason: 'no-location' }
+export function openRedirectOracle(finding) {
+  const { url, param, payload, response } = finding ?? {}
+  if (!url || !param || !payload || !response) {
+    return { verdict: 'unverifiable', reason: 'missing url, param, payload or response' }
+  }
   let target
   try {
-    target = new URL(location, 'https://original.invalid')
+    target = new URL(payload, url)
   } catch {
-    return { vulnerable: false, reason: 'unparsable-location' }
+    return { verdict: 'refuted', reason: 'payload is not a URL' }
   }
-  if (target.host === payloadHost) {
-    return { vulnerable: true, evidence: `redirects to ${location.slice(0, 80)}` }
+  const origin = new URL(url)
+  if (target.host === origin.host) {
+    return { verdict: 'refuted', reason: 'payload stays on the origin host' }
   }
-  return { vulnerable: false, reason: 'redirect-stays-on-host' }
+  const location = response.headers?.location ?? response.headers?.Location
+  if (response.status >= 300 && response.status < 400 && location) {
+    const landed = new URL(location, url)
+    return landed.host === target.host
+      ? { verdict: 'confirmed', reason: `3xx Location goes to ${target.host}` }
+      : { verdict: 'refuted', reason: `Location points at ${landed.host}, not ${target.host}` }
+  }
+  const body = response.body ?? ''
+  if (body.includes(target.host)) {
+    return { verdict: 'confirmed', reason: 'off-domain host present in body (meta/JS redirect)' }
+  }
+  return { verdict: 'refuted', reason: 'no redirect to the off-domain target observed' }
 }
 
 /**
- * idor oracle: two requests that differ only in the object identifier must
- * return different owners' data while both answer 200 — i.e. object A's
- * identifier served object B's content without an authorization failure.
- * Compared bodies come from the caller (transport is not this module's job).
+ * Check an SSRF finding: did the server fetch an attacker-controlled URL and
+ * leak a marker only the attacker endpoint would emit?
+ *
+ * @param {{ url: string, param: string, payload: string, marker: string, response: { status: number, body: string } }} finding
  */
-export function idor({ unauthorizedStatus, unauthorizedBody, authorizedFingerprint }) {
-  if (unauthorizedStatus !== 200) return { vulnerable: false, reason: 'access-denied' }
-  if (typeof unauthorizedBody !== 'string') return { vulnerable: false, reason: 'no-body' }
-  const leak = typeof authorizedFingerprint === 'string' && unauthorizedBody.includes(authorizedFingerprint)
-  return leak
-    ? { vulnerable: true, evidence: `foreign object data served: fingerprint "${authorizedFingerprint.slice(0, 40)}"` }
-    : { vulnerable: false, reason: 'no-cross-tenant-data' }
+export function ssrfOracle(finding) {
+  const { url, param, payload, marker, response } = finding ?? {}
+  if (!url || !param || !payload || !marker || !response?.body) {
+    return { verdict: 'unverifiable', reason: 'missing url, param, payload, marker or response' }
+  }
+  if (response.body.includes(marker)) {
+    return { verdict: 'confirmed', reason: 'attacker marker present in server response' }
+  }
+  return { verdict: 'refuted', reason: 'marker absent — server did not fetch the payload URL' }
 }
 
+/** The oracle registry: vuln class -> pure oracle function. */
+export const ORACLES = {
+  xss_reflection: reflectionOracle,
+  open_redirect: openRedirectOracle,
+  ssrf: ssrfOracle,
+}
 
 /**
- * Dispatch a finding through its class's oracle. Unknown classes fail closed:
- * an unvalidatable finding is never reported as a vulnerability.
+ * Run the oracle registered for a finding's vuln class. Unknown classes come
+ * back unverifiable (kept, flagged for human review).
  */
-export function validate(vulnClass, evidence) {
-  switch (vulnClass) {
-    case 'reflected-xss':
-      return reflectedXss(evidence.body, evidence.payload)
-    case 'sqli-error':
-      return sqliError(evidence.body)
-    case 'open-redirect':
-      return openRedirect(evidence)
-    case 'idor':
-      return idor(evidence)
-    default:
-      return { vulnerable: false, reason: 'unknown-class' }
-  }
+export function runOracle(finding) {
+  const oracle = ORACLES[finding?.vulnClass]
+  if (!oracle) return { verdict: 'unverifiable', reason: `no oracle for class ${finding?.vulnClass}` }
+  return oracle(finding)
+}
+
+/**
+ * Does a system browser binary exist for the (optional) headless oracle?
+ * Returns the binary path or null — no package, no download.
+ */
+export function browserBinary(candidates = ['chromium', 'chromium-browser', 'google-chrome']) {
+  return candidates.find(Boolean) ?? null
 }

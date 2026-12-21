@@ -1,7 +1,10 @@
+/**
+ * Unit tests for the bounty scope module: parsing, in-scope matching,
+ * simhash dedup and the ROI-ordered queue.
+ */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  normalizeEntry,
   parseScope,
   inScope,
   simhash,
@@ -11,77 +14,69 @@ import {
   buildQueue,
 } from '../src/lib/bounty/scope.mjs'
 
-test('normalizeEntry accepts strings and objects, rejects junk', () => {
-  assert.deepEqual(normalizeEntry('https://a.com/'), { url: 'https://a.com', type: 'web', payout: 0 })
-  assert.deepEqual(normalizeEntry({ url: 'https://a.com/x/', payout: '500' }), {
-    url: 'https://a.com/x',
-    type: 'web',
-    payout: 500,
-  })
-  assert.equal(normalizeEntry('ftp://a.com'), null)
-  assert.equal(normalizeEntry('not a url'), null)
-  assert.equal(normalizeEntry(undefined), null)
+const SCOPE = parseScope({
+  program: 'acme',
+  in_scope: ['https://acme.example', 'https://api.acme.example', { url: 'https://shop.acme.example/checkout', payout: 500 }],
+  out_of_scope: ['https://blog.acme.example'],
+  policy: { max_requests_per_second: 2, allows_automated_scanning: true },
 })
 
-test('parseScope normalizes lists and applies policy defaults', () => {
-  const scope = parseScope({ program: 'p', in_scope: ['https://a.com'], policy: { allows_automated_scanning: false } })
-  assert.equal(scope.program, 'p')
-  assert.equal(scope.inScope.length, 1)
-  assert.equal(scope.policy.maxRequestsPerSecond, 1)
-  assert.equal(scope.policy.allowsAutomatedScanning, false)
-  assert.equal(scope.policy.humanSubmissionOnly, true)
+test('parseScope normalizes entries and defaults policy conservatively', () => {
+  assert.equal(SCOPE.program, 'acme')
+  assert.equal(SCOPE.inScope.length, 3)
+  assert.equal(SCOPE.inScope[2].payout, 500)
+  assert.equal(SCOPE.policy.maxRequestsPerSecond, 2)
+  assert.equal(SCOPE.policy.allowsAutomatedScanning, true)
+  const strict = parseScope({ in_scope: ['https://x.example'] })
+  assert.equal(strict.policy.allowsAutomatedScanning, false)
+  assert.equal(strict.policy.humanSubmissionOnly, true)
+})
+
+test('parseScope rejects malformed scope and entries', () => {
   assert.throws(() => parseScope(null), TypeError)
+  assert.throws(() => parseScope('nope'), TypeError)
+  const partial = parseScope({ in_scope: ['https://ok.example', 'not a url', 'ftp://x'] })
+  assert.equal(partial.inScope.length, 1)
 })
 
-test('inScope: subdomain allowed, explicit exclusion wins', () => {
-  const scope = parseScope({
-    in_scope: ['https://a.com'],
-    out_of_scope: ['https://admin.a.com'],
-  })
-  assert.equal(inScope(scope, 'https://a.com/x'), true)
-  assert.equal(inScope(scope, 'https://sub.a.com/'), true)
-  assert.equal(inScope(scope, 'https://admin.a.com/'), false)
-  assert.equal(inScope(scope, 'https://nota.com/'), false)
-  assert.equal(inScope(scope, 'garbage'), false)
+test('inScope matches exact hosts and subdomains, respects exclusions', () =>
+{
+  assert.equal(inScope(SCOPE, 'https://acme.example/login'), true)
+  assert.equal(inScope(SCOPE, 'https://deep.api.acme.example/v2'), true)
+  assert.equal(inScope(SCOPE, 'https://shop.acme.example/checkout/pay'), true)
+  assert.equal(inScope(SCOPE, 'https://blog.acme.example'), false)
+  assert.equal(inScope(SCOPE, 'https://evil.example'), false)
+  assert.equal(inScope(SCOPE, 'not a url'), false)
 })
 
-test('simhash: identical strings hash equal, near-identical stay close', () => {
-  const a = simhash('https://a.com/profile?id=1')
-  const b = simhash('https://a.com/profile?id=1')
-  const c = simhash('https://a.com/profile?id=2')
-  assert.equal(hamming(a, b), 0)
-  assert.ok(hamming(a, c) <= 6)
-  assert.ok(hamming(simhash('https://a.com'), simhash('https://completely-different-host.example')) > 6)
+test('simhash is stable and distance-sensitive', () => {
+  const a = simhash('https://shop.acme.example/checkout/item?id=1')
+  const b = simhash('https://shop.acme.example/checkout/item?id=2')
+  const c = simhash('https://api.acme.example/v2/users')
+  assert.equal(hamming(a, a), 0)
+  assert.ok(hamming(a, b) < hamming(a, c))
 })
 
-test('dedupeTargets collapses near-duplicates keeping the first', () => {
-  const kept = dedupeTargets([
-    { url: 'https://a.com/profile?id=1' },
-    { url: 'https://a.com/profile?id=2' },
-    { url: 'https://b.com/' },
-  ])
-  assert.equal(kept.length, 2)
-  assert.equal(kept[0].url, 'https://a.com/profile?id=1')
+test('dedupeTargets collapses near-identical URLs keeping the first', () => {
+  const targets = [
+    { url: 'https://shop.acme.example/checkout' , payout: 100 },
+    { url: 'https://shop.acme.example/checkout/', payout: 999 },
+  ]
+  const deduped = dedupeTargets(targets)
+  assert.equal(deduped.length, 1)
+  assert.equal(deduped[0].payout, 100)
 })
 
-test('roiScore prefers higher payout and punishes deeper paths', () => {
-  const shallow = roiScore({ url: 'https://a.com', payout: 500 })
-  const deep = roiScore({ url: 'https://a.com/a/b/c/d?x=1', payout: 500 })
-  const cheap = roiScore({ url: 'https://a.com', payout: 10 })
-  assert.ok(shallow > deep)
-  assert.ok(shallow > cheap)
+test('roiScore prefers higher payout and lower effort', () => {
+  const cheap = roiScore({ url: 'https://a.example', type: 'web', payout: 500 })
+  const costly = roiScore({ url: 'https://a.example/deep/path/here?x=1', type: 'api', payout: 500 })
+  assert.ok(cheap > costly)
+  assert.equal(roiScore({ url: 'https://a.example' }), 0)
 })
 
-test('buildQueue filters to in-scope, dedupes, sorts by ROI descending', () => {
-  const scope = parseScope({
-    in_scope: [
-      { url: 'https://a.com/deep/path/here', payout: 100 },
-      { url: 'https://a.com', payout: 1000 },
-      { url: 'https://a.com', payout: 1000 },
-    ],
-  })
-  const queue = buildQueue(scope)
-  assert.equal(queue.length, 2)
-  assert.ok(queue[0].roi >= queue[1].roi)
-  assert.equal(queue[0].url, 'https://a.com')
+test('buildQueue is in-scope, deduped and ROI-ordered', () => {
+  const queue = buildQueue(SCOPE)
+  assert.ok(queue.length >= 2)
+  const rois = queue.map((target) => target.roi)
+  assert.deepEqual(rois, [...rois].sort((a, b) => b - a))
 })

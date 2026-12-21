@@ -44,7 +44,7 @@ export function parseScope(raw) {
     outOfScope: list(raw.out_of_scope),
     policy: {
       maxRequestsPerSecond: Number(raw.policy?.max_requests_per_second ?? 1),
-      allowsAutomatedScanning: raw.policy?.allows_automated_scanning !== false,
+      allowsAutomatedScanning: raw.policy?.allows_automated_scanning === true,
       humanSubmissionOnly: raw.policy?.human_submission_only !== false,
     },
   }
