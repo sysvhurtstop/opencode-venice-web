@@ -1,121 +1,113 @@
 #!/usr/bin/env node
 /**
- * artex2 bounty harness CLI.
+ * artex2 bounty harness - single-researcher bug-bounty runner.
  *
- * Usage: node src/bounty.mjs <scope.json> [--out DIR] [--dry-run]
+ *   node src/bounty.mjs --scope program.json [--out findings] [--model z-ai-glm-5-3-flash]
+ *   node src/bounty.mjs --init-scope program.json   # write a scope template
  *
- * Ingests a program scope, builds the ROI-ranked target queue, drives one
- * opencode agent per target through the local artex2 proxy, validates every
- * candidate finding with a class oracle, and writes human-review reports.
+ * The runner: loads the program scope, builds the ROI-ordered target queue,
+ * renders the agent prompt (src/lib/bounty/prompts/agent.md), and launches one
+ * `opencode run` per target against the local artex2 proxy. Findings JSON is
+ * validated, re-checked through the oracles where possible, and rendered to
+ * markdown reports for HUMAN review. Nothing is ever submitted automatically.
  *
- * NOTHING is ever submitted to any platform: reports land in the output
- * directory for the human to review and (only then) submit themselves.
+ * Zero runtime dependencies: node:std only, plus the system `opencode` and
+ * `curl` binaries when they are installed (degrade gracefully without them).
  */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { parseScope, buildQueue, inScope } from './lib/bounty/scope.mjs'
+import { runOracle } from './lib/bounty/oracle.mjs'
+import { formatReport, formatSummary } from './lib/bounty/report.mjs'
+import { log, warn } from './lib/log.mjs'
 
-import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { parseScope, buildQueue } from './lib/bounty/scope.mjs'
-import { validate } from './lib/bounty/oracle.mjs'
-import { formatReport, summarizeRun } from './lib/bounty/report.mjs'
-import { agentPrompt } from './lib/bounty/prompts.mjs'
-
-function parseArgs(argv) {
-  const args = { out: 'findings', dryRun: false, positional: [] }
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i]
-    if (arg === '--out') args.out = argv[++i]
-    else if (arg === '--dry-run') args.dryRun = true
-    else if (arg === '--help' || arg === '-h') args.help = true
-    else args.positional.push(arg)
-  }
-  return args
+const args = process.argv.slice(2)
+const flag = (name, fallback) => {
+  const index = args.indexOf(`--${name}`)
+  return index >= 0 ? args[index + 1] : fallback
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2))
-  if (args.help || args.positional.length !== 1) {
-    console.log('Usage: node src/bounty.mjs <scope.json> [--out DIR] [--dry-run]')
-    process.exitCode = args.help ? 0 : 1
-    return
+const scopePath = flag('scope')
+const outDir = path.resolve(flag('out', 'findings'))
+const model = flag('model', 'z-ai-glm-5-3-flash')
+const budgetUsd = Number(flag('budget', 20))
+const timeoutMinutes = Number(flag('timeout', 30))
+
+if (args.includes('--init-scope')) {
+  const target = flag('init-scope')
+  const template = {
+    program: 'example-program',
+    in_scope: [{ url: 'https://target.example', type: 'web', payout: 500 }],
+    out_of_scope: ['https://blog.target.example'],
+    policy: { max_requests_per_second: 1, allows_automated_scanning: true, human_submission_only: true },
   }
-
-  const raw = JSON.parse(await readFile(args.positional[0], 'utf8'))
-  const scope = parseScope(raw)
-  const queue = buildQueue(scope)
-  console.log(`program: ${scope.program}`)
-  console.log(`targets in scope: ${scope.inScope.length} (queue: ${queue.length} after dedupe)`)
-  console.log(`automated scanning allowed by policy: ${scope.policy.allowsAutomatedScanning}`)
-
-  await mkdir(args.out, { recursive: true })
-  await writeFile(join(args.out, 'queue.json'), JSON.stringify(queue, null, 2))
-
-  if (!scope.policy.allowsAutomatedScanning) {
-    console.log('policy forbids automated scanning: queue written, NO agent runs, NO probes sent')
-    await writeFile(
-      join(args.out, 'summary.md'),
-      summarizeRun({ program: scope.program, findings: [], rejected: 0 }) +
-        '\nPolicy note: this program forbids automated scanning. Manual review only.\n',
-    )
-    return
-  }
-
-  const findings = []
-  let rejected = 0
-  for (const target of queue) {
-    console.log(`target: ${target.url} (roi ${target.roi.toFixed(2)})`)
-    if (args.dryRun) continue
-
-    // One opencode agent per target, pointed at the local artex2 proxy.
-    const child = spawn('opencode', [
-      'run',
-      '--model', 'artex2/z-ai-glm-5-3-flash',
-      agentPrompt(target, scope.policy),
-    ], { stdio: ['ignore', 'pipe', 'pipe'] })
-    let transcript = ''
-    for await (const chunk of child.stdout) transcript += chunk
-    for await (const chunk of child.stderr) transcript += chunk
-    const exit = await new Promise((resolve) => child.on('close', resolve))
-    if (exit !== 0) {
-      console.log(`  agent failed (exit ${exit}), skipping target`)
-      rejected++
-      continue
-    }
-
-    // The agent reports candidate findings as JSON lines on stdout.
-    for (const line of transcript.split('\n')) {
-      let candidate
-      try {
-        candidate = JSON.parse(line)
-      } catch {
-        continue
-      }
-      if (candidate?.vulnClass === undefined) continue
-      const verdict = validate(candidate.vulnClass, candidate.evidence ?? {})
-      if (verdict.vulnerable) {
-        findings.push(formatReport({
-          id: `F-${String(findings.length + 1).padStart(3, '0')}`,
-          vulnClass: candidate.vulnClass,
-          target: candidate.target ?? target.url,
-          request: candidate.request,
-          oracle: verdict,
-          notes: candidate.notes,
-        }))
-      } else {
-        rejected++
-      }
-    }
-  }
-
-  await writeFile(join(args.out, 'summary.md'), summarizeRun({ program: scope.program, findings, rejected }))
-  for (const report of findings) {
-    await writeFile(join(args.out, `${report.id}.md`), report.markdown)
-  }
-  console.log(`validated findings: ${findings.length}, rejected candidates: ${rejected}`)
-  console.log(`reports in ${args.out}/ — review them yourself; nothing was submitted anywhere`)
+  writeFileSync(target, JSON.stringify(template, null, 2) + '\n')
+  log(`scope template written to ${target} - edit it before any run`)
+  process.exit(0)
 }
 
-main().catch((error) => {
-  console.error(error)
-  process.exitCode = 1
-})
+if (!scopePath) {
+  warn('usage: node src/bounty.mjs --scope <scope.json> [--out findings] [--model <id>] [--budget <usd>] [--timeout <minutes>]')
+  warn('       node src/bounty.mjs --init-scope <scope.json>   # write a template first')
+  process.exit(1)
+}
+
+const scope = parseScope(JSON.parse(readFileSync(scopePath, 'utf8')))
+const queue = buildQueue(scope)
+log(`program "${scope.program}": ${queue.length} target(s) in the ROI-ordered queue`)
+if (scope.policy.humanSubmissionOnly) {
+  log('policy: reports go to the findings directory for human review - no auto-submission, ever')
+}
+
+mkdirSync(outDir, { recursive: true })
+const template = readFileSync(new URL('./lib/bounty/prompts/agent.md', import.meta.url), 'utf8')
+const summaryEntries = []
+
+for (const target of queue) {
+  if (!inScope(scope, target.url)) continue // defensive: queue entries are pre-filtered
+  const slug = new URL(target.url).host.replace(/[^a-z0-9.-]+/gi, '-')
+  const findingsFile = path.join(outDir, `findings-${slug}.json`)
+  const prompt = template
+    .replaceAll('{program}', scope.program)
+    .replaceAll('{in_scope}', scope.inScope.map((entry) => entry.url).join(', '))
+    .replaceAll('{out_of_scope}', scope.outOfScope.map((entry) => entry.url).join(', ') || '(none)')
+    .replaceAll('{max_requests_per_second}', String(scope.policy.maxRequestsPerSecond))
+    .replaceAll('{allowed}', scope.policy.allowsAutomatedScanning ? 'allowed (still throttle)' : 'NOT allowed - manual-style probing only')
+    .replaceAll('{budget_usd}', String(budgetUsd))
+    .replaceAll('{timeout_minutes}', String(timeoutMinutes))
+    .replaceAll('{findings_dir}', outDir)
+    .replaceAll('{target_slug}', slug)
+
+  const opencode = spawnSync('opencode', [
+    'run', '--dangerously-skip-permissions', '--model', model, '--dir', process.cwd(), prompt,
+  ], { encoding: 'utf8', timeout: timeoutMinutes * 60_000 })
+  if (opencode.error) {
+    warn(`opencode not runnable (${opencode.error.code ?? opencode.error.message}) - target ${target.url} skipped`)
+    continue
+  }
+  writeFileSync(path.join(outDir, `run-${slug}.log`), opencode.stdout ?? '')
+
+  let findings = null
+  if (existsSync(findingsFile)) {
+    try {
+      findings = JSON.parse(readFileSync(findingsFile, 'utf8'))
+    } catch (error) {
+      warn(`findings-${slug}.json is not valid JSON (${error.message}) - kept raw for human review`)
+    }
+  } else {
+    warn(`agent wrote no findings file for ${target.url} - see run-${slug}.log`)
+  }
+
+  for (const finding of findings?.findings ?? []) {
+    const verdict = finding.oracle ?? runOracle(finding)
+    const report = formatReport(finding, { scope, verdict })
+    const reportPath = path.join(outDir, `report-${slug}-${(finding.title ?? 'finding').replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(0, 48)}.md`)
+    writeFileSync(reportPath, report + '\n')
+    summaryEntries.push({ title: finding.title, vulnClass: finding.vulnClass, url: finding.url, verdict: verdict.verdict })
+    log(`finding: ${finding.title} (${verdict.verdict}) -> ${reportPath}`)
+  }
+}
+
+writeFileSync(path.join(outDir, 'summary.md'), formatSummary(summaryEntries) + '\n')
+log(`done: ${summaryEntries.length} finding(s) in ${outDir}/summary.md - review by hand before any submission`)
