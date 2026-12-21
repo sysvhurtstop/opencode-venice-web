@@ -75,7 +75,7 @@ Then check `~/.config/opencode/opencode.json` contains `provider.venice-web` wit
 ## Port already in use
 
 ```sh
-lsof -nP -iTCP:3456 -sTCP:LISTEN
+lsof -nP -iTCP:3466 -sTCP:LISTEN
 VENICE_WEB_PORT=4000 node src/proxy.mjs
 ```
 

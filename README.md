@@ -7,7 +7,7 @@ Venice's API is metered: a Pro account includes only **$1/month** of API spend a
 This project runs a tiny local proxy that talks to the *web app's own* endpoints (`clerk.venice.ai` for the session, `outerface.venice.ai` for inference) using the cookie your browser already has, and exposes the result as a normal OpenAI-compatible endpoint on `127.0.0.1`. Point OpenCode at it and the free web models become the backend.
 
 ```
-OpenCode ──HTTP──> 127.0.0.1:3456  ──HTTPS + your session cookie──>  outerface.venice.ai
+OpenCode ──HTTP──> 127.0.0.1:3466  ──HTTPS + your session cookie──>  outerface.venice.ai
    │                 (this proxy)                                            │
    └── tools ────────────/v1/chat/completions ────────────────────────────────┘
                      venice.ai web models, unlimited
@@ -57,15 +57,76 @@ Prefer doing it by hand? Three commands:
 npm install -g .        # or run everything from the checkout with `node src/...`
 venice-web-login        # reads the cookie from your browser
 venice-web-sync --default   # writes the OpenCode provider
-venice-web             # starts the proxy on 127.0.0.1:3456
+artex2               # starts the proxy on 127.0.0.1:3466
 ```
 
 Check everything is wired up:
 
 ```sh
 node src/doctor.mjs      # or venice-web-doctor
-curl -s 127.0.0.1:3456/health
+curl -s 127.0.0.1:3466/health
 ```
+
+---
+
+## Bug bounty harness (artex2)
+
+artex2 adds a single-researcher bug bounty harness on top of the proxy. It ingests a
+program scope, ranks targets by expected payout per unit of effort, drives one
+`opencode` discovery agent per target through the local proxy models, validates
+every candidate finding with a per-class oracle, and writes human-review reports.
+
+**It never submits anything anywhere.** Reports land in a findings directory; you
+review each one and only you decide whether, and where, to submit. Programs whose
+policy forbids automated scanning get a queue and a note, and no agent runs at all.
+
+### Usage
+
+```sh
+# 1. Start the artex2 proxy (port 3466, side by side with any original install)
+node src/proxy.mjs
+
+# 2. Write a scope file (JSON, same shape most platforms publish)
+#    {
+#      "program": "example-vrp",
+#      "in_scope": ["https://example.com", {"url": "https://api.example.com", "payout": 500}],
+#      "out_of_scope": ["https://admin.example.com"],
+#      "policy": {"max_requests_per_second": 1, "allows_automated_scanning": true}
+#    }
+
+# 3. Preview the target queue without running any agent
+node src/bounty.mjs scope.json --dry-run
+
+# 4. Run the harness (opencode + artex2 provider must be installed)
+node src/bounty.mjs scope.json --out findings
+```
+
+### Outputs
+
+- `findings/queue.json` - the ROI-ranked, deduplicated target queue
+- `findings/summary.md` - run summary: validated findings plus rejected-candidate count
+- `findings/F-NNN.md` - one human-review report per validated finding, with the oracle
+  evidence and the exact request, in a platform-shaped format you can copy from
+
+### Economics and policy
+
+- **Rate limits:** the agent prompt hard-caps request rate at the policy value
+  (default 1 request/second) and forbids anything that looks like scanning.
+- **Duplicates:** near-identical targets collapse via SimHash before an agent ever
+  spends budget on them; programs are prioritized by payout-per-effort ROI.
+- **False positives:** a finding is only reported when its class oracle executed and
+  observed the impact (raw payload echo, database error signature, cross-host
+  redirect, cross-tenant data). Unvalidatable classes fail closed.
+- **Human in the loop:** submission is always manual. The harness has no platform
+  credentials and no submission code path.
+
+### Modules
+
+- `src/lib/bounty/scope.mjs` - scope parsing, in-scope checks, SimHash dedupe, ROI scoring
+- `src/lib/bounty/oracle.mjs` - validation oracles (reflected XSS, SQLi errors, open redirect, IDOR)
+- `src/lib/bounty/report.mjs` - report and summary formatting
+- `src/lib/bounty/prompts.mjs` - discovery agent prompt (adapted from the crs-opencode AGENTS.md pattern)
+- `src/bounty.mjs` - the CLI runner
 
 ---
 
@@ -122,12 +183,12 @@ The proxy also answers OpenAI's image routes with the free web image models:
 
 ```sh
 # generate (default model z-image-turbo; size and n are optional)
-curl -s 127.0.0.1:3456/v1/images/generations -H 'content-type: application/json' \
+curl -s 127.0.0.1:3466/v1/images/generations -H 'content-type: application/json' \
   -d '{"prompt":"a red bicycle against a blue wall","size":"1024x1024"}' \
   | python3 -c 'import sys,json,base64; open("out.png","wb").write(base64.b64decode(json.load(sys.stdin)["data"][0]["b64_json"]))'
 
 # edit (multipart, like the OpenAI SDK sends it)
-curl -s 127.0.0.1:3456/v1/images/edits -F image=@photo.png -F 'prompt=make the sky stormy'
+curl -s 127.0.0.1:3466/v1/images/edits -F image=@photo.png -F 'prompt=make the sky stormy'
 ```
 
 | | models |
@@ -170,7 +231,7 @@ All environment variables are optional; the defaults are what the installer uses
 | --- | --- | --- |
 | `VENICE_WEB_CONFIG_DIR` | `~/.config/opencode/venice-web` | session file and logs |
 | `VENICE_WEB_SESSION` | `<config dir>/session.json` | session file path |
-| `VENICE_WEB_PORT` | `3456` | proxy port |
+| `ARTEX2_PORT` (or `VENICE_WEB_PORT`) | `3466` | proxy port |
 | `VENICE_WEB_HOST` | `127.0.0.1` | proxy bind address |
 | `VENICE_WEB_DEBUG` | off | write every raw model reply to `<config dir>/debug.log` |
 | `VENICE_WEB_DUMP` | off | dump the last translated upstream request |
