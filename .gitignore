@@ -12,3 +12,7 @@ npm-debug.log*
 .idea/
 .vscode/
 *.tgz
+
+# yesloop worktree state
+.yesmem/
+findings/
