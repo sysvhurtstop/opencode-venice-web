@@ -25,19 +25,19 @@ function runSync(config, ...args) {
   }
 }
 
-const withBase = (baseURL) => ({ provider: { 'venice-web': { options: { baseURL }, models: {} }, other: { keep: true } } })
-const baseOf = (config) => config.provider['venice-web'].options.baseURL
+const withBase = (baseURL) => ({ provider: { 'artex2': { options: { baseURL }, models: {} }, other: { keep: true } } })
+const baseOf = (config) => config.provider['artex2'].options.baseURL
 
 test('sync writes the local proxy address by default and keeps other providers', () => {
-  assert.equal(baseOf(runSync(null)), 'http://127.0.0.1:3456/v1')
+  assert.equal(baseOf(runSync(null)), 'http://127.0.0.1:3466/v1')
   const written = runSync(withBase('http://localhost:9999/v1'))
-  assert.equal(baseOf(written), 'http://127.0.0.1:3456/v1')
+  assert.equal(baseOf(written), 'http://127.0.0.1:3466/v1')
   assert.deepEqual(written.provider.other, { keep: true })
 })
 
 test('sync keeps a base URL that points at another machine', () => {
   assert.equal(baseOf(runSync(withBase('http://192.168.1.20:3456/v1'))), 'http://192.168.1.20:3456/v1')
-  assert.equal(baseOf(runSync(withBase('not a url'))), 'http://127.0.0.1:3456/v1')
+  assert.equal(baseOf(runSync(withBase('not a url'))), 'http://127.0.0.1:3466/v1')
 })
 
 test('sync --base-url replaces whatever was there', () => {

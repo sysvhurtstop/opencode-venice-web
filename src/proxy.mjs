@@ -3,7 +3,7 @@
  * venice-web proxy - exposes the venice.ai web session as a local
  * OpenAI-compatible endpoint.
  *
- *   node src/proxy.mjs            # listens on 127.0.0.1:3456
+ *   node src/proxy.mjs            # listens on 127.0.0.1:3466
  *
  * Environment: see src/lib/config.mjs (VENICE_WEB_PORT, VENICE_WEB_CONFIG_DIR, …)
  */

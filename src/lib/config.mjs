@@ -17,8 +17,13 @@ export const configDir = path.resolve(
 
 export const sessionFile = process.env.VENICE_WEB_SESSION ?? path.join(configDir, 'session.json')
 
-export const host = process.env.VENICE_WEB_HOST ?? '127.0.0.1'
-export const port = Number(process.env.VENICE_WEB_PORT ?? 3456)
+export const host = process.env.VENICE_WEB_HOST ?? process.env.ARTEX2_HOST ?? '127.0.0.1'
+/**
+ * artex2 keeps the original VENICE_WEB_* names as aliases so existing scripts
+ * keep working, but its own default port (3466) leaves the original venice-web
+ * proxy (3456) free to run side by side.
+ */
+export const port = Number(process.env.ARTEX2_PORT ?? process.env.VENICE_WEB_PORT ?? 3466)
 
 /** Venice web backends (undocumented, used by venice.ai itself). */
 export const clerkBase = 'https://clerk.venice.ai'
@@ -44,7 +49,7 @@ export const tokenRefreshSkewMs = 15_000
 export const attestationTtlMs = 5 * 60 * 1000
 
 /** OpenCode provider id written by `sync.mjs`. */
-export const providerID = process.env.VENICE_WEB_PROVIDER_ID ?? 'venice-web'
+export const providerID = process.env.VENICE_WEB_PROVIDER_ID ?? process.env.ARTEX2_PROVIDER_ID ?? 'artex2'
 
 export const debug = !!process.env.VENICE_WEB_DEBUG
 export const dumpFile = process.env.VENICE_WEB_DUMP
