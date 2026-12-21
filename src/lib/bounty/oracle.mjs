@@ -96,6 +96,58 @@ export const ORACLES = {
   xss_reflection: reflectionOracle,
   open_redirect: openRedirectOracle,
   ssrf: ssrfOracle,
+  sqli_error: sqliErrorOracle,
+  idor: idorOracle,
+}
+
+/**
+ * Check a SQL-injection finding: does the injected syntax produce a database
+ * error signature in the response that the benign value did not?
+ *
+ * @param {{ url: string, param: string, payload: string, benignResponse: { status: number, body: string }, response: { status: number, body: string } }} finding
+ */
+export function sqliErrorOracle(finding) {
+  const { payload, benignResponse, response } = finding ?? {}
+  if (!payload || !response?.body) {
+    return { verdict: 'unverifiable', reason: 'missing payload or response body' }
+  }
+  const signatures = [
+    /you have an error in your sql syntax/i,
+    /warning: mysql/i,
+    /unclosed quotation mark/i,
+    /unterminated quoted string/i,
+    /psql:.*(error|exception)/i,
+    /sqlite3?\.(operationalerror|syntaxerror)/i,
+    /ora-\d{5}/i,
+    /sql[sr]v.*exception/i,
+  ]
+  const benign = benignResponse?.body ?? ''
+  const hit = signatures.find((pattern) => pattern.test(response.body) && !pattern.test(benign))
+  if (hit) return { verdict: 'confirmed', reason: `database error signature ${hit} present with payload, absent without` }
+  return { verdict: 'refuted', reason: 'no database error signature induced by the payload' }
+}
+
+/**
+ * Check an IDOR finding: does the response for object A contain data that
+ * only another account/tenant should hold?
+ *
+ * @param {{ url: string, param: string, payload: string, otherTenantMarker: string, baselineBody: string, response: { status: number, body: string } }} finding
+ */
+export function idorOracle(finding) {
+  const { otherTenantMarker, baselineBody, response } = finding ?? {}
+  if (otherTenantMarker == null || response?.body == null) {
+    return { verdict: 'unverifiable', reason: 'missing otherTenantMarker or response body' }
+  }
+  if (response.status >= 400) {
+    return { verdict: 'refuted', reason: `response status ${response.status}` }
+  }
+  if ((baselineBody ?? '').includes(otherTenantMarker)) {
+    return { verdict: 'refuted', reason: 'marker already present without the manipulation' }
+  }
+  if (response.body.includes(otherTenantMarker)) {
+    return { verdict: 'confirmed', reason: 'another account\'s data present in the manipulated response' }
+  }
+  return { verdict: 'refuted', reason: 'other-account marker absent from the manipulated response' }
 }
 
 /**

@@ -33,6 +33,7 @@ const outDir = path.resolve(flag('out', 'findings'))
 const model = flag('model', 'z-ai-glm-5-3-flash')
 const budgetUsd = Number(flag('budget', 20))
 const timeoutMinutes = Number(flag('timeout', 30))
+const dryRun = args.includes('--dry-run')
 
 if (args.includes('--init-scope')) {
   const target = flag('init-scope')
@@ -65,6 +66,10 @@ const template = readFileSync(new URL('./lib/bounty/prompts/agent.md', import.me
 const summaryEntries = []
 
 for (const target of queue) {
+  if (dryRun) {
+    log(`queue: ${target.url} (roi=${target.roi.toFixed(2)}, payout=${target.payout})`)
+    continue
+  }
   if (!inScope(scope, target.url)) continue // defensive: queue entries are pre-filtered
   const slug = new URL(target.url).host.replace(/[^a-z0-9.-]+/gi, '-')
   const findingsFile = path.join(outDir, `findings-${slug}.json`)

@@ -94,7 +94,7 @@ test('runOracle dispatches by class; unknown classes are unverifiable, never dro
     'confirmed',
   )
   assert.equal(runOracle({ vulnClass: 'crypto_nonsense' }).verdict, 'unverifiable')
-  assert.deepEqual(Object.keys(ORACLES).sort(), ['open_redirect', 'ssrf', 'xss_reflection'])
+  assert.deepEqual(Object.keys(ORACLES).sort(), ['idor', 'open_redirect', 'sqli_error', 'ssrf', 'xss_reflection'])
 })
 
 test('browserBinary picks the first configured candidate without shelling out', () => {
@@ -120,4 +120,43 @@ test('formatSummary lists every finding with its verdict', () => {
   ])
   assert.ok(summary.includes('| 1 | A | xss_reflection | https://a.example | confirmed |'))
   assert.ok(summary.includes('No auto-submission'))
+})
+
+test('sqliErrorOracle confirms only a new database error signature', () => {
+  const verdict = runOracle({
+    vulnClass: 'sqli_error',
+    url: 'https://a.example/item',
+    param: 'id',
+    payload: "1' AND '1'='2",
+    benignResponse: { status: 200, body: 'item not found' },
+    response: { status: 500, body: 'You have an error in your SQL syntax near ...' },
+  })
+  assert.equal(verdict.verdict, 'confirmed')
+  assert.equal(
+    runOracle({ vulnClass: 'sqli_error', payload: "1'", response: { body: 'clean page' } }).verdict,
+    'refuted',
+  )
+  assert.equal(runOracle({ vulnClass: 'sqli_error', payload: "1'" }).verdict, 'unverifiable')
+})
+
+test('idorOracle confirms cross-tenant data only when the baseline is clean', () => {
+  const verdict = runOracle({
+    vulnClass: 'idor',
+    url: 'https://a.example/invoice/2',
+    param: 'id',
+    payload: '2',
+    otherTenantMarker: 'ACME-CORP-INVOICE',
+    baselineBody: 'your invoices',
+    response: { status: 200, body: 'ACME-CORP-INVOICE total: 900' },
+  })
+  assert.equal(verdict.verdict, 'confirmed')
+  assert.equal(
+    runOracle({ vulnClass: 'idor', otherTenantMarker: 'M', baselineBody: 'has M', response: { status: 200, body: 'M' } }).verdict,
+    'refuted',
+  )
+  assert.equal(
+    runOracle({ vulnClass: 'idor', otherTenantMarker: 'M', baselineBody: '', response: { status: 403, body: '' } }).verdict,
+    'refuted',
+  )
+  assert.equal(runOracle({ vulnClass: 'idor' }).verdict, 'unverifiable')
 })
